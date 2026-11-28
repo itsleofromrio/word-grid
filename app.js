@@ -198,9 +198,37 @@ function loadData() {
   try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
 }
 function saveData(d) { try { localStorage.setItem(STORE, JSON.stringify(d)); } catch {} }
-const data = Object.assign({ games: [] }, loadData());
+const data = Object.assign({ games: [], rejects: {} }, loadData());
 data.settings = Object.assign({ size: 4, time: 180, min: 3, langs: ['en'] }, data.settings);
 const langKey = ls => (ls && ls.length ? ls : ['en']).join('+');
+
+// ---------- Rejected-word log ----------
+// Every traced word the game refused, kept on this device so the word lists can
+// be reviewed later (tools/check_rejects.py reads the export). Keyed by
+// "word|languages in play": { n: times tried, t: last time }.
+const REJECT_LIMIT = 3000;
+function logReject(word, langs) {
+  const key = `${word}|${langKey(langs)}`;
+  const r = data.rejects[key] || (data.rejects[key] = { n: 0 });
+  r.n++; r.t = Date.now();
+  const keys = Object.keys(data.rejects);
+  if (keys.length > REJECT_LIMIT) { // drop the oldest fifth
+    keys.sort((a, b) => data.rejects[a].t - data.rejects[b].t)
+      .slice(0, REJECT_LIMIT / 5).forEach(k => delete data.rejects[k]);
+  }
+  saveData(data);
+}
+function rejectRows() {
+  return Object.entries(data.rejects).map(([key, r]) => {
+    const [word, langs] = key.split('|');
+    return { word, langs, n: r.n, t: r.t };
+  }).sort((a, b) => b.n - a.n || b.t - a.t);
+}
+function rejectExport() {
+  const day = t => new Date(t).toISOString().slice(0, 10);
+  return [`Word Grid rejected words, exported ${day(Date.now())}`, 'word\tlanguages\ttimes\tlast']
+    .concat(rejectRows().map(r => `${r.word}\t${r.langs}\t${r.n}\t${day(r.t)}`)).join('\n');
+}
 
 // ---------- UI helpers ----------
 const $ = s => document.querySelector(s);
@@ -335,7 +363,7 @@ function submit() {
   if (G.found.includes(w)) return setCurrent(w, 'dup');
   // Every traceable word is already in G.all, so membership there is the check.
   const ls = G.all.get(w);
-  if (!ls) return setCurrent(w, 'bad');
+  if (!ls) { logReject(w, G.langs); return setCurrent(w, 'bad'); }
   G.found.push(w);
   const p = points(w);
   G.score += p;
@@ -481,11 +509,38 @@ $('#btn-play').addEventListener('click', () => {
   if (data.settings.langs.every(l => dicts[l])) startGame(); else prepare();
 });
 $('#btn-again').addEventListener('click', startGame);
-$('#btn-home').addEventListener('click', () => { renderStats(); show('home'); });
+$('#btn-home').addEventListener('click', () => { renderStats(); renderRejects(); show('home'); });
 $('#btn-end').addEventListener('click', endGame);
-$('#btn-quit').addEventListener('click', () => { G.over = true; G = null; renderStats(); show('home'); });
+$('#btn-quit').addEventListener('click', () => { G.over = true; G = null; renderStats(); renderRejects(); show('home'); });
 $('#btn-rotate').addEventListener('click', rotateBoard);
 $$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+
+// Rejected-words screen
+function renderRejects() {
+  const rows = rejectRows();
+  $('#btn-rejects').textContent = `Rejected words (${rows.length})`;
+  $('#reject-list').innerHTML = rows.length
+    ? rows.map(r => `<div class="row"><span>${r.word} <i class="tag">${r.langs.toUpperCase()}</i></span><small>×${r.n}</small></div>`).join('')
+    : '<div class="row"><small>Nothing yet. Words you trace that the game refuses are listed here.</small></div>';
+}
+$('#btn-rejects').addEventListener('click', () => { renderRejects(); $('#reject-note').textContent = ''; show('rejects'); });
+$('#btn-rejects-back').addEventListener('click', () => { renderRejects(); show('home'); });
+$('#btn-rejects-share').addEventListener('click', async () => {
+  const text = rejectExport(), note = $('#reject-note');
+  try {
+    if (navigator.share) { await navigator.share({ text }); note.textContent = ''; }
+    else { await navigator.clipboard.writeText(text); note.textContent = 'Copied.'; }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return; // share sheet dismissed
+    try { await navigator.clipboard.writeText(text); note.textContent = 'Copied.'; }
+    catch { note.textContent = 'Could not share or copy on this device.'; }
+  }
+});
+$('#btn-rejects-clear').addEventListener('click', () => {
+  if (!confirm('Clear the list of rejected words on this device?')) return;
+  data.rejects = {}; saveData(data); renderRejects();
+});
+renderRejects();
 renderStats();
 prepare();
 

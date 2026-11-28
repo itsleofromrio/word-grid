@@ -411,6 +411,15 @@ def main():
                 if k >= threshold_for(table, len(f)):
                     kept.append(f)
                 fh.write(f"{f}\t{score[f]}\t{','.join(sorted(words[f]))}\t{b}\t{bz}\t{k:.6f}\t{src}\n")
+        # Manual overrides (docs/WORDS.md, "Overrides"): folded words to force in
+        # (only if they're in the expanded dictionary) or out.
+        ov = CONFIG.get('overrides', {}).get(lang, {})
+        add = {fold(w.lower()) for w in ov.get('add', [])}
+        missing = sorted(add - set(words))
+        if missing:
+            print(f'[{lang}] overrides not in the dictionary, ignored: {", ".join(missing)}')
+        remove = {fold(w.lower()) for w in ov.get('remove', [])}
+        kept = sorted((set(kept) | (add & set(words))) - remove)
         with open(os.path.join(ROOT, f'words-{lang}.txt'), 'w', encoding='utf-8') as fh:
             fh.write('\n'.join(kept) + '\n')
         cuts = ', '.join(f"{g['length']}: {g['cutoff']}" for g in all_fits[lang]['groups'])
