@@ -16,7 +16,8 @@ tools/word_config.json.
 5. Estimate the share of native speakers who know each word: measured in a
    vocabulary study where available, otherwise predicted from commonness and
    word length with curves fitted to those studies.
-6. Keep words whose estimate is >= the language's known_threshold.
+6. Keep words whose estimate is >= the language's known_threshold for the
+   word's length.
 """
 import csv, json, math, os, re, shutil, subprocess, sys, unicodedata, urllib.request
 from collections import defaultdict
@@ -260,6 +261,16 @@ def group(n):
     return 0 if n < 3 else 5 if n > 16 else next(i for i, (a, b) in enumerate(LENGTH_GROUPS) if a <= n <= b)
 
 
+def threshold_for(table, n):
+    """Knownness threshold for a word of n letters. `table` maps a minimum
+    length to the threshold used from that length up to the next entry."""
+    best = None
+    for k, v in sorted((int(k), v) for k, v in table.items()):
+        if n >= k or best is None:
+            best = v
+    return best
+
+
 def load_study(lang):
     """Measured share of people who know each word: {folded word: 0..1}."""
     out = {}
@@ -336,7 +347,7 @@ def main():
         print(f'[{lang}] expanding')
         words = normalize(expand(lang))
         freqs = wordfreq.get_frequency_dict(lang, wordlist='large')
-        threshold = CONFIG['known_threshold'][lang]
+        table = CONFIG['known_threshold'][lang]
         print(f'[{lang}] {len(words)} words after normalizing; scoring')
         score = {f: zipf_of(freqs, sp) for f, sp in words.items()}
 
@@ -362,12 +373,14 @@ def main():
         study = load_study(lang)
         calib = calibration(lang, score, study)
         fits = {g: fit_logit(pts) for g, pts in calib.items()}
-        logit_t = math.log(threshold / (1 - threshold))
+        def cutoff(g, a):
+            t = threshold_for(table, a)
+            return round((math.log(t / (1 - t)) - fits[g][0]) / fits[g][1], 2)
+
         all_fits[lang] = {
-            'threshold': threshold,
             'groups': [{'length': f'{a}' if a == b else f'{a}-{b}' if b < 16 else f'{a}+',
                         'a': fits[g][0], 'b': fits[g][1], 'n': len(calib[g]),
-                        'cutoff': round((logit_t - fits[g][0]) / fits[g][1], 2)}
+                        'threshold': threshold_for(table, a), 'cutoff': cutoff(g, a)}
                        for g, (a, b) in enumerate(LENGTH_GROUPS)],
         }
         json.dump(all_fits, open(fits_path, 'w'), indent=1)
@@ -394,13 +407,14 @@ def main():
             for f in sorted(words):
                 bz, b = via.get(f, ('', ''))
                 k, src = known(f)
-                if k >= threshold:
+                k = round(k, 6)   # study shares carry float noise (0.5999999 for 60%)
+                if k >= threshold_for(table, len(f)):
                     kept.append(f)
                 fh.write(f"{f}\t{score[f]}\t{','.join(sorted(words[f]))}\t{b}\t{bz}\t{k:.6f}\t{src}\n")
         with open(os.path.join(ROOT, f'words-{lang}.txt'), 'w', encoding='utf-8') as fh:
             fh.write('\n'.join(kept) + '\n')
         cuts = ', '.join(f"{g['length']}: {g['cutoff']}" for g in all_fits[lang]['groups'])
-        print(f'[{lang}] kept {len(kept)} of {len(words)} at known >= {threshold:.0%}; '
+        print(f'[{lang}] kept {len(kept)} of {len(words)}; '
               f'score cutoffs by length: {cuts}')
 
 

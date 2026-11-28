@@ -68,7 +68,9 @@ The tables can contain forms that don't exist (*sego* for *seguir*). That's harm
 
 Leo, 2026-11-28: obscure words out, rejected as non-words if traced (not accepted as a bonus); cut short words harder than long ones; settings may differ by language; choose them from evidence.
 
-**The rule.** Each word gets an estimate of the **share of native speakers who know it**. A word is kept if the estimate is at or above the language's `known_threshold` in `tools/word_config.json` (currently 70% for all three).
+**The rule.** Each word gets an estimate of the **share of native speakers who know it**. A word is kept if the estimate is at or above the threshold for its length, set per language in `known_threshold` in `tools/word_config.json` (each entry is "from this many letters up"). Currently, for all three languages: **70% for 3–4 letters, 60% for 5–6, 50% for 7 or more**.
+
+The bar falls with length on purpose (Leo, 2026-11-28: include more of the longer words). Short words make up most of every board, so obscure ones clutter the missed list constantly; long words are rarely on a board, hard to find, and worth the most points, so rejecting one a player knows costs more than listing one they don't.
 
 **Where the estimate comes from**, in order (the `source` column of the scored file):
 
@@ -81,9 +83,9 @@ Leo, 2026-11-28: obscure words out, rejected as non-words if traced (not accepte
 
 **Portuguese has no vocabulary study.** Its curves are fitted on the Spanish study instead, using only words spelled identically in both languages whose commonness scores are within 1.0 of each other (11,663 words), each paired with its *Portuguese* score. Justification: across the 13,529 same-spelling words scored in both languages, Portuguese scores run a median 0.10 below Spanish with correlation 0.75, so the two scales are close. Consequences: Portuguese words are never judged by direct measurement, only by prediction, so the Portuguese list is noisier than the other two (names and foreign words with high scores get through: *otis*, *apex*, *vigo*), and the 3-letter curve rests on only 114 words.
 
-**Why 70%.** On 400 simulated 4×4 boards per language, score-only cutoffs were tested at seven strictness levels against the study data. The total number of mistakes per board (words known by < 50% kept, plus words known by ≥ 80% rejected) was lowest at 67% in all three languages and nearly flat from 60% to 75% (English 5.2 per board at 67% vs 5.4 at 60% and 75%; Portuguese 4.5 vs 4.6 and 5.2; Spanish 8.0 vs 8.7 and 8.2). 70% sits in that range. The same analysis showed why measured knownness beats score cutoffs where it exists: even the best score-only cutoff for Spanish wrongly rejected about 4–6 well-known words per board.
+**Why 70% as the starting point.** On 400 simulated 4×4 boards per language, score-only cutoffs were tested at seven strictness levels against the study data. The total number of mistakes per board (words known by < 50% kept, plus words known by ≥ 80% rejected) was lowest at 67% in all three languages and nearly flat from 60% to 75% (English 5.2 per board at 67% vs 5.4 at 60% and 75%; Portuguese 4.5 vs 4.6 and 5.2; Spanish 8.0 vs 8.7 and 8.2). 70% sits in that range. The same analysis showed why measured knownness beats score cutoffs where it exists: even the best score-only cutoff for Spanish wrongly rejected about 4–6 well-known words per board.
 
-**Effect on a typical 4×4 board** (400 boards, unfiltered → kept): English 115 → 75 words, Portuguese 332 → 114, Spanish 200 → 102. For English and Spanish, about 85% of the kept words are judged from study measurements rather than prediction.
+**Effect on boards** is tabled in the report ("Words per generated board"): roughly 120 → 90 words on an English 4×4, 340 → 130 in Portuguese, 200 → 130 in Spanish. For English and Spanish, most kept words on a board are judged from study measurements rather than prediction.
 
 ## Validating a change
 
@@ -96,4 +98,5 @@ The generator needs enough words per board: it retries up to 40 boards to reach 
 - **2026-11-28** English only, ENABLE list.
 - **2026-11-28** Added Brazilian Portuguese (VERO) and Spanish (RLA-ES, all regional variants). Accents and ç folded; ñ folded to n. Portuguese prefix rules and cut-short pronoun stems removed.
 - **2026-11-28** Obscure words to be removed and rejected as non-words. First trial: one commonness cutoff (word ≥ 2.5, or standard form of a base ≥ 3.0). Rejected after review: it removed normal words (*alternou*, *libélulas*, *oboes*, *murmuraban*) because scores alone are a noisy guide, worst for short words.
-- **2026-11-28** Leo asked for a harder cut on short words, varying by language, chosen from evidence. Replaced the cutoff with the knownness estimate in Step 4 (vocabulary studies for English and Spanish, length-specific curves for the rest, Portuguese calibrated on Spanish). Threshold 70% for all three. **Pending Leo's review of docs/word-filter-report.md; not yet live** (on branch `word-filter`).
+- **2026-11-28** Leo asked for a harder cut on short words, varying by language, chosen from evidence. Replaced the cutoff with the knownness estimate in Step 4 (vocabulary studies for English and Spanish, length-specific curves for the rest, Portuguese calibrated on Spanish). Threshold 70% for all three.
+- **2026-11-28** Leo reviewed samples just under the line and asked for more of the longer words. Threshold now depends on length: 70% for 3–4 letters, 60% for 5–6, 50% for 7+, same in all three languages. Adds back about 16,500 English, 27,500 Portuguese and 40,700 Spanish words. **Pending Leo's review of docs/word-filter-report.md; not yet live** (on branch `word-filter`).

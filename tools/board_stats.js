@@ -1,16 +1,14 @@
-// Usage: node tools/board_stats.js <scored-lang.tsv> <lang> <known-threshold> [boards]
-// Prints JSON {size4: {...}, size5: {...}}: words per generated board when the
-// list keeps words whose knownness estimate (6th column) is >= the threshold;
-// threshold 0 keeps everything. Uses the game's own generator and solver.
+// Usage: node tools/board_stats.js <word-list.txt> <lang> [boards]
+// Prints JSON {size4: {...}, size5: {...}}: words per generated board for the
+// given list (one word per line, sorted), using the game's own generator and solver.
 const fs = require('fs');
 const path = require('path');
-const [tsv, lang, threshold, nArg] = process.argv.slice(2);
+const [file, lang, nArg] = process.argv.slice(2);
 const N = +(nArg || 100);
 const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 eval(src.split('// ---------- Persistence')[0] + `
-const words = fs.readFileSync(tsv, 'utf8').split('\\n').filter(Boolean)
-  .map(l => l.split('\\t')).filter(p => +p[5] >= +threshold).map(p => p[0]);
-dicts[lang] = new Dict(Buffer.from(words.join('\\n') + '\\n'));
+const b = fs.readFileSync(file);
+dicts[lang] = new Dict(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
 const out = {};
 for (const size of [4, 5]) {
   const counts = [];
