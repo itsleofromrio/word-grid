@@ -1,7 +1,7 @@
 // Offline cache. Bump VERSION when you change any file so phones pick up the update.
 // The app and the English list are cached on install; the Portuguese and Spanish
 // lists are cached the first time they're downloaded.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'words-en.txt', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
