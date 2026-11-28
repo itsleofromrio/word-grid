@@ -198,36 +198,44 @@ function loadData() {
   try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
 }
 function saveData(d) { try { localStorage.setItem(STORE, JSON.stringify(d)); } catch {} }
-const data = Object.assign({ games: [], rejects: {} }, loadData());
+const data = Object.assign({ games: [], attempts: {} }, loadData());
 data.settings = Object.assign({ size: 4, time: 180, min: 3, langs: ['en'] }, data.settings);
 const langKey = ls => (ls && ls.length ? ls : ['en']).join('+');
 
-// ---------- Rejected-word log ----------
-// Every traced word the game refused, kept on this device so the word lists can
-// be reviewed later (tools/check_rejects.py reads the export). Keyed by
-// "word|languages in play": { n: times tried, t: last time }.
-const REJECT_LIMIT = 3000;
-function logReject(word, langs) {
+// ---------- Attempt log ----------
+// Every word traced on this device and what the game did with it, so the word
+// lists can be reviewed later (tools/check_attempts.py reads the export).
+// Keyed by "word|languages in play":
+//   { ok: accepted, bad: refused (not in the list), dup: already found this
+//     round, short: under the minimum length, t: last time }.
+const ATTEMPT_LIMIT = 5000;
+const OUTCOMES = ['ok', 'bad', 'dup', 'short'];
+if (data.rejects) { // logs from before accepted words were recorded
+  for (const [k, r] of Object.entries(data.rejects)) data.attempts[k] = { bad: r.n, t: r.t };
+  delete data.rejects;
+}
+function logAttempt(word, langs, outcome) {
   const key = `${word}|${langKey(langs)}`;
-  const r = data.rejects[key] || (data.rejects[key] = { n: 0 });
-  r.n++; r.t = Date.now();
-  const keys = Object.keys(data.rejects);
-  if (keys.length > REJECT_LIMIT) { // drop the oldest fifth
-    keys.sort((a, b) => data.rejects[a].t - data.rejects[b].t)
-      .slice(0, REJECT_LIMIT / 5).forEach(k => delete data.rejects[k]);
+  const r = data.attempts[key] || (data.attempts[key] = {});
+  r[outcome] = (r[outcome] || 0) + 1; r.t = Date.now();
+  const keys = Object.keys(data.attempts);
+  if (keys.length > ATTEMPT_LIMIT) { // drop the oldest fifth
+    keys.sort((a, b) => data.attempts[a].t - data.attempts[b].t)
+      .slice(0, ATTEMPT_LIMIT / 5).forEach(k => delete data.attempts[k]);
   }
   saveData(data);
 }
-function rejectRows() {
-  return Object.entries(data.rejects).map(([key, r]) => {
+function attemptRows() {
+  return Object.entries(data.attempts).map(([key, r]) => {
     const [word, langs] = key.split('|');
-    return { word, langs, n: r.n, t: r.t };
-  }).sort((a, b) => b.n - a.n || b.t - a.t);
+    return { word, langs, ok: r.ok || 0, bad: r.bad || 0, dup: r.dup || 0, short: r.short || 0, t: r.t };
+  });
 }
-function rejectExport() {
+function attemptExport() {
   const day = t => new Date(t).toISOString().slice(0, 10);
-  return [`Word Grid rejected words, exported ${day(Date.now())}`, 'word\tlanguages\ttimes\tlast']
-    .concat(rejectRows().map(r => `${r.word}\t${r.langs}\t${r.n}\t${day(r.t)}`)).join('\n');
+  const rows = attemptRows().sort((a, b) => b.bad - a.bad || b.ok - a.ok || a.word.localeCompare(b.word));
+  return [`Word Grid attempts, exported ${day(Date.now())}`, 'word\tlanguages\taccepted\trejected\trepeated\ttoo_short\tlast']
+    .concat(rows.map(r => `${r.word}\t${r.langs}\t${r.ok}\t${r.bad}\t${r.dup}\t${r.short}\t${day(r.t)}`)).join('\n');
 }
 
 // ---------- UI helpers ----------
@@ -359,11 +367,12 @@ function submit() {
   path = [];
   updateSelection();
   if (w.length < 2) return setCurrent('', '');
-  if (w.length < G.min) return setCurrent(w, 'bad');
-  if (G.found.includes(w)) return setCurrent(w, 'dup');
+  if (w.length < G.min) { logAttempt(w, G.langs, 'short'); return setCurrent(w, 'bad'); }
+  if (G.found.includes(w)) { logAttempt(w, G.langs, 'dup'); return setCurrent(w, 'dup'); }
   // Every traceable word is already in G.all, so membership there is the check.
   const ls = G.all.get(w);
-  if (!ls) { logReject(w, G.langs); return setCurrent(w, 'bad'); }
+  if (!ls) { logAttempt(w, G.langs, 'bad'); return setCurrent(w, 'bad'); }
+  logAttempt(w, G.langs, 'ok');
   G.found.push(w);
   const p = points(w);
   G.score += p;
@@ -509,24 +518,30 @@ $('#btn-play').addEventListener('click', () => {
   if (data.settings.langs.every(l => dicts[l])) startGame(); else prepare();
 });
 $('#btn-again').addEventListener('click', startGame);
-$('#btn-home').addEventListener('click', () => { renderStats(); renderRejects(); show('home'); });
+$('#btn-home').addEventListener('click', () => { renderStats(); renderLog(); show('home'); });
 $('#btn-end').addEventListener('click', endGame);
-$('#btn-quit').addEventListener('click', () => { G.over = true; G = null; renderStats(); renderRejects(); show('home'); });
+$('#btn-quit').addEventListener('click', () => { G.over = true; G = null; renderStats(); renderLog(); show('home'); });
 $('#btn-rotate').addEventListener('click', rotateBoard);
 $$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
-// Rejected-words screen
-function renderRejects() {
-  const rows = rejectRows();
-  $('#btn-rejects').textContent = `Rejected words (${rows.length})`;
-  $('#reject-list').innerHTML = rows.length
-    ? rows.map(r => `<div class="row"><span>${r.word} <i class="tag">${r.langs.toUpperCase()}</i></span><small>×${r.n}</small></div>`).join('')
-    : '<div class="row"><small>Nothing yet. Words you trace that the game refuses are listed here.</small></div>';
+// Word-log screen
+function renderLog() {
+  const all = attemptRows();
+  $('#btn-log').textContent = `Word log (${all.length})`;
+  const view = $('#log-filter').value;
+  const rows = all.filter(r => view === 'all' || r[view] > 0)
+    .sort((a, b) => (view === 'all' ? (b.bad + b.ok) - (a.bad + a.ok) : b[view] - a[view]) || b.t - a.t);
+  const counts = r => [['ok', '✓'], ['bad', '✗'], ['dup', '↺'], ['short', '·']]
+    .filter(([k]) => r[k]).map(([k, sym]) => `<span class="c-${k}">${sym}${r[k]}</span>`).join(' ');
+  $('#log-list').innerHTML = rows.length
+    ? rows.map(r => `<div class="row"><span>${r.word} <i class="tag">${r.langs.toUpperCase()}</i></span><small>${counts(r)}</small></div>`).join('')
+    : '<div class="row"><small>Nothing here yet. Every word you trace is recorded with what the game did with it.</small></div>';
 }
-$('#btn-rejects').addEventListener('click', () => { renderRejects(); $('#reject-note').textContent = ''; show('rejects'); });
-$('#btn-rejects-back').addEventListener('click', () => { renderRejects(); show('home'); });
-$('#btn-rejects-share').addEventListener('click', async () => {
-  const text = rejectExport(), note = $('#reject-note');
+$('#log-filter').addEventListener('change', renderLog);
+$('#btn-log').addEventListener('click', () => { renderLog(); $('#log-note').textContent = ''; show('log'); });
+$('#btn-log-back').addEventListener('click', () => { renderLog(); show('home'); });
+$('#btn-log-share').addEventListener('click', async () => {
+  const text = attemptExport(), note = $('#log-note');
   try {
     if (navigator.share) { await navigator.share({ text }); note.textContent = ''; }
     else { await navigator.clipboard.writeText(text); note.textContent = 'Copied.'; }
@@ -536,11 +551,11 @@ $('#btn-rejects-share').addEventListener('click', async () => {
     catch { note.textContent = 'Could not share or copy on this device.'; }
   }
 });
-$('#btn-rejects-clear').addEventListener('click', () => {
-  if (!confirm('Clear the list of rejected words on this device?')) return;
-  data.rejects = {}; saveData(data); renderRejects();
+$('#btn-log-clear').addEventListener('click', () => {
+  if (!confirm('Clear the word log on this device?')) return;
+  data.attempts = {}; saveData(data); renderLog();
 });
-renderRejects();
+renderLog();
 renderStats();
 prepare();
 

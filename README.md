@@ -15,7 +15,7 @@ Plain a–z, one word per line, sorted bytewise; accents, ç and ñ folded to pl
 
 Filtering uses wordfreq (CC BY-SA 4.0 data) and two vocabulary studies: Brysbaert et al. 2019, *Word prevalence norms for 62,000 English lemmas* (CC BY-NC-SA 4.0), and Aguasvivas et al. 2018, *SPALEX* (CC BY 4.0).
 
-The game logs words it refuses on the player's device (home screen → Rejected words) so the lists can be reviewed later.
+The game logs every traced word and its outcome on the player's device (home screen → Word log) so the lists can be reviewed later.
 
 Bump `VERSION` in `sw.js` whenever any file changes so installed copies update.
 

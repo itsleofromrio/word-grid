@@ -45,7 +45,7 @@
     </div>
     <button id="btn-play" class="primary" disabled>Loading dictionary…</button>
     <div id="stats" class="stats"></div>
-    <button id="btn-rejects" class="ghost small">Rejected words</button>
+    <button id="btn-log" class="ghost small">Word log</button>
     <details class="rules">
       <summary>How to play</summary>
       <p>Drag your finger across touching letters (including diagonals) to spell a word, then lift to submit. Each tile can be used once per word. "Qu" counts as two letters.</p>
@@ -90,16 +90,21 @@
     </div>
   </section>
 
-  <!-- Rejected words -->
-  <section id="rejects" class="screen">
-    <h2>Rejected words</h2>
-    <p class="hint">Words traced on this device that the game refused, most-tried first. Share the list to review which ones deserve to be added.</p>
-    <div id="reject-list" class="result-list"></div>
-    <p id="reject-note" class="hint"></p>
+  <!-- Word log -->
+  <section id="log" class="screen">
+    <h2>Word log</h2>
+    <p class="hint">Every word traced on this device: ✓ accepted, ✗ rejected, ↺ repeated, · too short. Share it to review the word lists.</p>
+    <select id="log-filter">
+      <option value="bad">Rejected</option>
+      <option value="ok">Accepted</option>
+      <option value="all">All attempts</option>
+    </select>
+    <div id="log-list" class="result-list"></div>
+    <p id="log-note" class="hint"></p>
     <div class="result-actions">
-      <button id="btn-rejects-back" class="ghost">Back</button>
-      <button id="btn-rejects-clear" class="ghost">Clear</button>
-      <button id="btn-rejects-share" class="primary">Share list</button>
+      <button id="btn-log-back" class="ghost">Back</button>
+      <button id="btn-log-clear" class="ghost">Clear</button>
+      <button id="btn-log-share" class="primary">Share log</button>
     </div>
   </section>
 

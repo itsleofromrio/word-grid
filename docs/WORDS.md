@@ -93,15 +93,15 @@ The bar falls with length on purpose (Leo, 2026-11-28: include more of the longe
 
 The generator needs enough words per board: it retries up to 40 boards to reach 45 words on 4×4 and 120 on 5×5. The report's board columns show whether a cutoff starves it.
 
-## Rejected-word log: evidence for later changes
+## Attempt log: evidence for later changes
 
-Every time a player traces a word the game refuses (long enough, not a repeat, not in the list), the game records it on that device: the word, the languages in play, how many times it was tried and the last date. The game is a static page with no server, so **the log never leaves the device by itself**; each player's log lives in their own browser storage (up to 3,000 entries, oldest dropped first).
+Every word a player traces is recorded on that device with what the game did with it: **accepted**, **rejected** (not in the list), **repeated** (already found that round) or **too short** (under the minimum length). Per word and set of languages in play, the log keeps a count of each outcome and the last date. The game is a static page with no server, so **the log never leaves the device by itself**; each player's log lives in their own browser storage (up to 5,000 words, oldest dropped first).
 
 To act on it:
 
-1. In the game: home screen → **Rejected words** → **Share list**. Save or send the text.
-2. Save it as a file and run `python3 tools/check_rejects.py rejects.txt > docs/rejects-review.md` (after a build, so `tools/.cache/` has the scored files). Several exports can be passed at once.
-3. The review sorts each word, per language, into: **cut by the filter** (in the source dictionary but below the threshold, shown with its estimate, threshold and evidence: the candidates to add back), **not in the source dictionary** (mostly mis-swipes), and **now accepted**.
+1. In the game: home screen → **Word log** → **Share log**. Save or send the text. The screen can show rejected words, accepted words or all attempts.
+2. Save it as a file and run `python3 tools/check_attempts.py log.txt > docs/attempts-review.md` (after a build, so `tools/.cache/` has the scored files). Several exports can be passed at once.
+3. The review gives, per language: rejected words **cut by the filter** (in the source dictionary but below the threshold, with estimate, threshold and evidence: the candidates to add back); rejected words **not in the source dictionary** (mostly mis-swipes); words **rejected then, accepted now**; and **accepted** words, least-known first (words players really find near the threshold show the bar isn't too low; one that looks wrong is a candidate to remove).
 
 ## Overrides
 
@@ -114,4 +114,5 @@ To act on it:
 - **2026-11-28** Obscure words to be removed and rejected as non-words. First trial: one commonness cutoff (word ≥ 2.5, or standard form of a base ≥ 3.0). Rejected after review: it removed normal words (*alternou*, *libélulas*, *oboes*, *murmuraban*) because scores alone are a noisy guide, worst for short words.
 - **2026-11-28** Leo asked for a harder cut on short words, varying by language, chosen from evidence. Replaced the cutoff with the knownness estimate in Step 4 (vocabulary studies for English and Spanish, length-specific curves for the rest, Portuguese calibrated on Spanish). Threshold 70% for all three.
 - **2026-11-28** Leo reviewed samples just under the line and asked for more of the longer words. Threshold now depends on length: 70% for 3–4 letters, 60% for 5–6, 50% for 7+, same in all three languages. Adds back about 16,500 English, 27,500 Portuguese and 40,700 Spanish words. 
-- **2026-11-28** Leo approved the length-based thresholds; filtered lists went live. Added the rejected-word log (kept on each device, exported from the game, reviewed with `tools/check_rejects.py`) and manual overrides, so later changes can be based on what players actually tried.
+- **2026-11-28** Leo approved the length-based thresholds; filtered lists went live. Added a log of rejected words (kept on each device, exported from the game) and manual overrides, so later changes can be based on what players actually tried.
+- **2026-11-28** Leo asked for every attempt to be logged, not only rejections. The log now counts accepted, rejected, repeated and too-short attempts per word; review tool is `tools/check_attempts.py`.
