@@ -1,92 +1,115 @@
 #!/usr/bin/env python3
-"""Report what the word filter removes, to validate or adjust the cutoffs.
+"""Report what the word filter removes, to validate or adjust the threshold.
 
-Run after tools/build_words.py (it reads tools/.cache/scored-<lang>.tsv):
+Run after tools/build_words.py (reads tools/.cache/scored-<lang>.tsv and fits.json):
     python3 tools/word_report.py > docs/word-filter-report.md
 
-Per language: totals, words removed and kept at each commonness level,
-what other word cutoffs would keep (with words per generated board), and
-seeded random samples of removed words at each level and of rescued forms.
+Per language: totals, how each word was judged, the score cutoffs by length
+the fitted curves imply, the split by word length, words per generated board
+at this and other thresholds, and seeded random samples of removed and
+borderline-kept words.
 """
 import json, os, random, subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, 'tools', '.cache')
 CONFIG = json.load(open(os.path.join(ROOT, 'tools', 'word_config.json')))
+FITS = json.load(open(os.path.join(CACHE, 'fits.json')))
 NAMES = {'en': 'English', 'pt': 'Portuguese (Brazil)', 'es': 'Spanish'}
-BANDS = [(0, 0.01, 'not in wordfreq'), (1.0, 1.5, '1.0–1.5'), (1.5, 2.0, '1.5–2.0'),
-         (2.0, 2.5, '2.0–2.5'), (2.5, 3.0, '2.5–3.0'), (3.0, 3.5, '3.0–3.5'),
-         (3.5, 4.0, '3.5–4.0'), (4.0, 99, '4.0 and up')]
-ALT_CUTOFFS = [2.0, 2.5, 3.0]
-SAMPLE = 25
+LENGTHS = [(3, 3, '3'), (4, 4, '4'), (5, 5, '5'), (6, 6, '6'), (7, 8, '7–8'), (9, 16, '9+')]
+SOURCES = [('study', 'Measured in the vocabulary study'),
+           ('base-study', 'Standard form of a base word measured in the study'),
+           ('score', 'Predicted from its own commonness score'),
+           ('base-score', 'Standard form of a base word, predicted from the base\'s score')]
+ALT = [0.6, 0.7, 0.8]
+N = 22
 
 
-def board_stats(tsv, lang, c):
-    out = subprocess.run(['node', os.path.join(ROOT, 'tools', 'board_stats.js'), tsv, lang, str(c)],
+def board_stats(tsv, lang, t):
+    out = subprocess.run(['node', os.path.join(ROOT, 'tools', 'board_stats.js'), tsv, lang, str(t)],
                          capture_output=True, text=True, check=True).stdout
     return json.loads(out)
 
 
+def sample(rnd, rows, n=N):
+    return ', '.join(sorted(r['sp'] for r in rnd.sample(rows, min(n, len(rows))))) or '(none)'
+
+
 def main():
     print('# Word filter report\n')
-    print('A word stays in the game if **(1)** its own commonness score is at or above the word '
-          'cutoff, or **(2)** it is a standard form (conjugation, plural, feminine) of a base word '
-          'scoring at or above the base cutoff. Everything else is rejected as a non-word. '
-          'Rules and reasoning: docs/WORDS.md.\n')
-    print('Commonness is wordfreq\'s Zipf score: 3 ≈ once per million words of text, '
-          '2 ≈ once per 10 million, 1 ≈ once per 100 million; 0 means wordfreq has never seen '
-          'the word. Samples show the accented spelling (the game drops accents).\n')
+    print('A word stays in the game if an estimated share of native speakers at or above the '
+          'language\'s threshold know it. The estimate is the share measured in a large vocabulary '
+          'study when the word (or its base word) was tested, and otherwise a prediction from the '
+          'word\'s commonness score and length, using curves fitted to those studies. Everything '
+          'else is rejected as a non-word. Method and sources: docs/WORDS.md.\n')
+    print('Samples show the accented spelling (the game drops accents).\n')
     for lang in ['en', 'pt', 'es']:
-        cut = CONFIG['cutoffs'][lang]
+        t = CONFIG['known_threshold'][lang]
         tsv = os.path.join(CACHE, f'scored-{lang}.tsv')
         rows = []
         for line in open(tsv, encoding='utf-8'):
-            w, z, sp, via = line.rstrip('\n').split('\t')
-            rows.append((w, float(z), sp.split(',')[0], via))
+            w, z, sp, b, bz, k, src = line.rstrip('\n').split('\t')
+            rows.append({'w': w, 'z': float(z), 'sp': sp.split(',')[0], 'k': float(k), 'src': src})
         total = len(rows)
-        own = [r for r in rows if r[1] >= cut['word']]
-        rescued = [r for r in rows if r[1] < cut['word'] and r[3]]
-        removed = [r for r in rows if r[1] < cut['word'] and not r[3]]
+        kept = [r for r in rows if r['k'] >= t]
+        removed = [r for r in rows if r['k'] < t]
 
         print(f"## {NAMES[lang]}\n")
-        print(f"Cutoffs: word ≥ {cut['word']}, base word ≥ {cut['base']}.\n")
+        print(f'Threshold: known by at least **{t:.0%}** of native speakers.\n')
         print(f'| | Words |\n|---|---:|\n| Before filtering | {total:,} |\n'
-              f'| Kept on their own score | {len(own):,} |\n'
-              f'| Kept as forms of common base words | {len(rescued):,} |\n'
-              f'| **Kept in total** | **{len(own) + len(rescued):,}** |\n'
-              f'| **Removed** | **{len(removed):,} ({len(removed) / total:.0%})** |\n')
+              f'| **Kept** | **{len(kept):,}** |\n| **Removed** | **{len(removed):,} ({len(removed) / total:.0%})** |\n')
 
-        print('### By commonness level\n')
-        print('| Zipf level | Words | Removed | Kept (own score) | Kept (base-word form) |\n|---|---:|---:|---:|---:|')
-        for lo, hi, label in BANDS:
-            b = [r for r in rows if lo <= r[1] < hi]
-            n_rm = sum(1 for r in b if r[1] < cut['word'] and not r[3])
-            n_own = sum(1 for r in b if r[1] >= cut['word'])
-            print(f'| {label} | {len(b):,} | {n_rm:,} | {n_own:,} | {len(b) - n_rm - n_own:,} |')
+        print('### How each word was judged\n')
+        print('| Evidence | Words | Kept | Removed |\n|---|---:|---:|---:|')
+        for key, label in SOURCES:
+            g = [r for r in rows if r['src'] == key]
+            if g:
+                nk = sum(1 for r in g if r['k'] >= t)
+                print(f'| {label} | {len(g):,} | {nk:,} | {len(g) - nk:,} |')
 
-        print('\n### Other word cutoffs (same base-word rule)\n')
-        print('Board columns: findable words on generated boards, 100 boards each; the generator '
-              'retries up to 40 times to reach 45 words (4×4) or 120 (5×5).\n')
-        print('| Word cutoff | Words kept | Removed | 4×4 avg (min) | 5×5 avg (min) | 5×5 boards under 120 |')
-        print('|---|---:|---:|---:|---:|---:|')
-        for c in sorted(set(ALT_CUTOFFS + [cut['word']])):
-            kept = sum(1 for r in rows if r[1] >= c or r[3])
+        print('\n### Score cutoffs the fitted curves imply\n')
+        print(f'For words judged by score: the commonness score at which the predicted share reaches {t:.0%}. '
+              'Short words need a higher score because short letter strings are also used as '
+              'abbreviations, names and foreign words, which inflates their scores.\n')
+        print('| Letters | ' + ' | '.join(g['length'] for g in FITS[lang]['groups']) + ' |')
+        print('|---|' + '---:|' * len(FITS[lang]['groups']))
+        print('| Score needed | ' + ' | '.join(f"{g['cutoff']:.2f}" for g in FITS[lang]['groups']) + ' |')
+        print('| Words the curve was fitted on | ' + ' | '.join(f"{g['n']:,}" for g in FITS[lang]['groups']) + ' |')
+
+        print('\n### By word length\n')
+        print('| Letters | Words | Kept | Removed |\n|---|---:|---:|---:|')
+        for a, b, label in LENGTHS:
+            g = [r for r in rows if a <= len(r['w']) <= b]
+            nk = sum(1 for r in g if r['k'] >= t)
+            print(f'| {label} | {len(g):,} | {nk:,} | {len(g) - nk:,} ({(len(g) - nk) / len(g):.0%}) |')
+
+        print('\n### Words per generated board\n')
+        print('100 boards each; the generator retries up to 40 times to reach 45 words (4×4) or 120 (5×5).\n')
+        print('| Threshold | Words kept | 4×4 avg (min) | 5×5 avg (min) | 5×5 boards under 120 |')
+        print('|---|---:|---:|---:|---:|')
+        for c in [0] + sorted(set(ALT + [t])):
+            n = sum(1 for r in rows if r['k'] >= c)
             s = board_stats(tsv, lang, c)
-            mark = ' (current)' if c == cut['word'] else ''
-            print(f"| {c}{mark} | {kept:,} | {total - kept:,} | {s['size4']['avg']} ({s['size4']['min']}) | "
+            label = 'no filter' if c == 0 else f'{c:.0%}' + (' (current)' if c == t else '')
+            print(f"| {label} | {n:,} | {s['size4']['avg']} ({s['size4']['min']}) | "
                   f"{s['size5']['avg']} ({s['size5']['min']}) | {s['size5']['belowTarget']:.0%} |")
 
-        print('\n### Samples of removed words, by level\n')
-        rnd = random.Random(f'{lang}-removed')
-        for lo, hi, label in BANDS:
-            band = [r[2] for r in removed if lo <= r[1] < hi]
-            if band:
-                print(f'- **{label}** ({len(band):,} removed): ' +
-                      ', '.join(sorted(rnd.sample(band, min(SAMPLE, len(band))))))
-        print('\n### Samples of words kept only as forms of common base words\n')
-        rnd = random.Random(f'{lang}-rescued')
-        pick = sorted(rnd.sample(rescued, min(30, len(rescued))))
-        print(', '.join(f'{r[2]} ({r[3]})' for r in pick) + '\n')
+        print('\n### Samples of removed words\n')
+        rnd = random.Random(f'{lang}-removed-2')
+        for a, b, label in [(3, 4, '3–4 letters'), (5, 6, '5–6 letters'), (7, 16, '7+ letters')]:
+            for lo, hi, band in [(0.5, t, f'estimated 50%–{t:.0%} known (closest calls)'),
+                                 (0.2, 0.5, 'estimated 20%–50% known'),
+                                 (0.0001, 0.2, 'estimated under 20% known'),
+                                 (0, 0.0001, 'no score and no known base word')]:
+                g = [r for r in removed if a <= len(r['w']) <= b and lo <= r['k'] < hi]
+                if g:
+                    print(f'- **{label}, {band}** ({len(g):,}): {sample(rnd, g)}')
+        print('\n### Samples of kept words closest to the line\n')
+        rnd = random.Random(f'{lang}-kept-2')
+        for a, b, label in [(3, 4, '3–4 letters'), (5, 6, '5–6 letters'), (7, 16, '7+ letters')]:
+            g = [r for r in kept if a <= len(r['w']) <= b and r['k'] < t + 0.1]
+            print(f'- **{label}, estimated {t:.0%}–{t + 0.1:.0%} known** ({len(g):,}): {sample(rnd, g)}')
+        print()
 
 
 if __name__ == '__main__':

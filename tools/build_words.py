@@ -2,20 +2,23 @@
 """Build the game's word lists (words-en.txt, words-pt.txt, words-es.txt).
 
 Run from the repo root:
-    ~/.local/bin/uv run --python 3.12 --with wordfreq==3.1.1 tools/build_words.py
+    ~/.local/bin/uv run --python 3.12 --with wordfreq==3.1.1 --with openpyxl==3.1.5 tools/build_words.py
 
-Needs Hunspell's `unmunch` (brew install hunspell). Steps and the reasoning behind
-each one are documented in docs/WORDS.md; cutoffs live in tools/word_config.json.
+Needs Hunspell's `unmunch` and `hunspell` (brew install hunspell). The steps and
+the reasoning behind each one are documented in docs/WORDS.md; settings live in
+tools/word_config.json.
 
 1. Download the pinned sources into tools/.cache/.
 2. Expand the Hunspell dictionaries into every word form (unmunch).
 3. Normalize: lowercase-only words, accents/ç/ñ folded, a–z, 3–16 letters,
    no q without u.
-4. Score each word's commonness with wordfreq (Zipf scale), summing over the
-   accented spellings that fold to it. Saved to tools/.cache/scored-<lang>.tsv.
-5. Keep words whose score is >= the language's cutoff; write words-<lang>.txt.
+4. Score each word's commonness with wordfreq (Zipf scale) and find its base word.
+5. Estimate the share of native speakers who know each word: measured in a
+   vocabulary study where available, otherwise predicted from commonness and
+   word length with curves fitted to those studies.
+6. Keep words whose estimate is >= the language's known_threshold.
 """
-import json, math, os, re, shutil, subprocess, sys, unicodedata, urllib.request
+import csv, json, math, os, re, shutil, subprocess, sys, unicodedata, urllib.request
 from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -141,14 +144,14 @@ def zipf_of(freqs, spellings):
     return round(math.log10(total) + 9, 2) if total > 0 else 0.0
 
 
-# ---------- Base-word rescue (see docs/WORDS.md, "Rule 2") ----------
-# wordfreq only scores ~270-340k words per language, so ordinary conjugations
-# of common verbs often have no score of their own. A word below the word
-# cutoff is kept when its base word (from Hunspell's stemmer) is at or above
-# the base cutoff AND the word is a standard inflection of it, generated from
-# the tables below. Anything not in the tables (vós/vosotros forms, literary
-# tenses, attached pronouns, diminutives, augmentatives, superlatives, ...)
-# must pass on its own score.
+# ---------- Base words (see docs/WORDS.md, "Step 3") ----------
+# wordfreq only scores ~270-340k words per language, and the vocabulary studies
+# test base words, so ordinary conjugations of common verbs often have no
+# evidence of their own. A word can borrow its base word's knownness estimate
+# when Hunspell's stemmer links the two AND the word is a standard inflection of
+# the base, generated from the tables below. Anything not in the tables
+# (vós/vosotros forms, literary tenses, attached pronouns, diminutives,
+# augmentatives, superlatives, ...) is judged on its own score.
 
 # Folded endings appended to the verb root (infinitive minus -ar/-er/-ir).
 PT_VERB = {
@@ -249,47 +252,156 @@ def stems(lang, spellings):
     return res
 
 
+# ---------- Knownness (see docs/WORDS.md, "Step 4") ----------
+LENGTH_GROUPS = [(3, 3), (4, 4), (5, 5), (6, 6), (7, 8), (9, 16)]
+
+
+def group(n):
+    return 0 if n < 3 else 5 if n > 16 else next(i for i, (a, b) in enumerate(LENGTH_GROUPS) if a <= n <= b)
+
+
+def load_study(lang):
+    """Measured share of people who know each word: {folded word: 0..1}."""
+    out = {}
+    if lang == 'en':
+        import openpyxl
+        path = fetch(CONFIG['sources']['prevalence_en'], 'prevalence-en.xlsx')
+        rows = openpyxl.load_workbook(path, read_only=True)['Prevalence'].iter_rows(values_only=True)
+        for i, r in enumerate(rows):
+            if i and isinstance(r[0], str) and r[1] is not None:
+                f = fold(r[0].lower())
+                out[f] = max(out.get(f, 0), float(r[1]))
+    elif lang == 'es':
+        path = fetch(CONFIG['sources']['prevalence_es'], 'prevalence-es.csv')
+        for r in csv.DictReader(open(path, encoding='utf-8')):
+            f = fold(r['spelling'].lower())
+            out[f] = max(out.get(f, 0), float(r['percent_total']) / 100)
+    return out
+
+
+def fit_logit(points):
+    """Fit known = 1 / (1 + exp(-(a + b * zipf))) by Newton's method."""
+    a = b = 0.0
+    for _ in range(40):
+        g0 = g1 = h00 = h01 = h11 = 0.0
+        for x, y in points:
+            p = 1 / (1 + math.exp(-(a + b * x)))
+            w = p * (1 - p) + 1e-9
+            g0 += y - p; g1 += (y - p) * x
+            h00 += w; h01 += w * x; h11 += w * x * x
+        det = h00 * h11 - h01 * h01
+        a += (h11 * g0 - h01 * g1) / det
+        b += (h00 * g1 - h01 * g0) / det
+    return a, b
+
+
+def load_scores(lang):
+    """Zipf scores from a previous run's cache: {folded word: zipf}."""
+    out = {}
+    with open(os.path.join(CACHE, f'scored-{lang}.tsv'), encoding='utf-8') as fh:
+        for line in fh:
+            p = line.split('\t')
+            out[p[0]] = float(p[1])
+    return out
+
+
+def calibration(lang, score, study):
+    """(zipf, known) pairs per length group used to fit the curves.
+
+    English and Spanish use their own study. Portuguese has no such study, so
+    it borrows the Spanish one for words spelled the same in both languages
+    whose scores are within 1.0 of each other (i.e. the word plays a similar
+    role in both), paired with the word's Portuguese score.
+    """
+    if lang == 'pt':
+        es_score, es_study = load_scores('es'), load_study('es')
+        pairs = [(w, score[w], k) for w, k in es_study.items()
+                 if w in score and score[w] >= 1 and es_score.get(w, 0) >= 1
+                 and abs(score[w] - es_score[w]) <= 1.0]
+    else:
+        pairs = [(w, score[w], k) for w, k in study.items() if w in score and score[w] >= 1]
+    groups = defaultdict(list)
+    for w, z, k in pairs:
+        groups[group(len(w))].append((z, k))
+    return groups
+
+
 def main():
     import wordfreq
     os.makedirs(CACHE, exist_ok=True)
-    langs = sys.argv[1:] or ['en', 'pt', 'es']
+    langs = sys.argv[1:] or ['en', 'es', 'pt']   # es before pt: pt calibrates on es
+    fits_path = os.path.join(CACHE, 'fits.json')
+    all_fits = json.load(open(fits_path)) if os.path.exists(fits_path) else {}
     for lang in langs:
         print(f'[{lang}] expanding')
         words = normalize(expand(lang))
         freqs = wordfreq.get_frequency_dict(lang, wordlist='large')
-        cut = CONFIG['cutoffs'][lang]
+        threshold = CONFIG['known_threshold'][lang]
         print(f'[{lang}] {len(words)} words after normalizing; scoring')
         score = {f: zipf_of(freqs, sp) for f, sp in words.items()}
 
-        # Rule 2: rescue standard inflections of common base words.
+        # Base word: the best-scoring list word of which this word is a
+        # standard inflection.
         via = {}
-        # Computed for every word (not just those under the cutoff) so the report
-        # can show what other word cutoffs would keep.
-        low = list(words)
         if lang == 'en':
-            for f in low:
-                for b in en_bases(f):
-                    if score.get(b, 0) >= cut['base']:
-                        via[f] = b; break
+            for f in words:
+                c = [(score[b], b) for b in en_bases(f) if b in score and b != f]
+                if c: via[f] = max(c)
         else:
-            st = stems(lang, [s for f in low for s in words[f]])
-            for f in low:
+            st = stems(lang, [s for f in words for s in words[f]])
+            for f in words:
+                c = []
                 for s in words[f]:
                     for b in st.get(s, []):
                         bf = fold(b)
-                        if zipf_of(freqs, [b]) >= cut['base'] and f in inflections(lang, b):
-                            via[f] = bf; break
-                    if f in via: break
+                        if bf != f and bf in score and f in inflections(lang, b):
+                            c.append((score[bf], bf))
+                if c: via[f] = max(c)
 
+        # Fit knownness curves per word length.
+        study = load_study(lang)
+        calib = calibration(lang, score, study)
+        fits = {g: fit_logit(pts) for g, pts in calib.items()}
+        logit_t = math.log(threshold / (1 - threshold))
+        all_fits[lang] = {
+            'threshold': threshold,
+            'groups': [{'length': f'{a}' if a == b else f'{a}-{b}' if b < 16 else f'{a}+',
+                        'a': fits[g][0], 'b': fits[g][1], 'n': len(calib[g]),
+                        'cutoff': round((logit_t - fits[g][0]) / fits[g][1], 2)}
+                       for g, (a, b) in enumerate(LENGTH_GROUPS)],
+        }
+        json.dump(all_fits, open(fits_path, 'w'), indent=1)
+
+        def predicted(f):
+            if score[f] <= 0:
+                return 0.0
+            a, b = fits[group(len(f))]
+            return 1 / (1 + math.exp(-(a + b * score[f])))
+
+        def known(f):
+            """(estimate, source) for one word."""
+            if f in study:
+                return study[f], 'study'
+            best = (predicted(f), 'score')
+            if f in via:
+                b = via[f][1]
+                cand = (study[b], 'base-study') if b in study else (predicted(b), 'base-score')
+                best = max(best, cand)
+            return best
+
+        kept = []
         with open(os.path.join(CACHE, f'scored-{lang}.tsv'), 'w', encoding='utf-8') as fh:
             for f in sorted(words):
-                fh.write(f"{f}\t{score[f]}\t{','.join(sorted(words[f]))}\t{via.get(f, '')}\n")
-        kept = sorted(f for f in words if score[f] >= cut['word'] or f in via)
+                bz, b = via.get(f, ('', ''))
+                k, src = known(f)
+                if k >= threshold:
+                    kept.append(f)
+                fh.write(f"{f}\t{score[f]}\t{','.join(sorted(words[f]))}\t{b}\t{bz}\t{k:.6f}\t{src}\n")
         with open(os.path.join(ROOT, f'words-{lang}.txt'), 'w', encoding='utf-8') as fh:
             fh.write('\n'.join(kept) + '\n')
-        n_own = sum(1 for f in words if score[f] >= cut['word'])
-        print(f'[{lang}] kept {len(kept)} of {len(words)}: {n_own} on their own score, '
-              f'{len(kept) - n_own} as forms of common base words')
+        cuts = ', '.join(f"{g['length']}: {g['cutoff']}" for g in all_fits[lang]['groups'])
+        print(f'[{lang}] kept {len(kept)} of {len(words)} at known >= {threshold:.0%}; '
+              f'score cutoffs by length: {cuts}')
 
 
 if __name__ == '__main__':

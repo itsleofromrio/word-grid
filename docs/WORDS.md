@@ -6,11 +6,11 @@ The game accepts a traced word only if it's in `words-<lang>.txt`. This document
 
 ```sh
 brew install hunspell                     # provides unmunch and hunspell
-~/.local/bin/uv run --python 3.12 --with wordfreq==3.1.1 tools/build_words.py
+~/.local/bin/uv run --python 3.12 --with wordfreq==3.1.1 --with openpyxl==3.1.5 tools/build_words.py
 python3 tools/word_report.py > docs/word-filter-report.md
 ```
 
-`tools/build_words.py` downloads the pinned sources into `tools/.cache/` (git-ignored), rebuilds `words-en.txt`, `words-pt.txt` and `words-es.txt`, and writes `tools/.cache/scored-<lang>.tsv` (every candidate word with its score, accented spellings, and the base word that rescued it, if any). `tools/word_report.py` turns those files into the validation report. All settings live in `tools/word_config.json`.
+`tools/build_words.py` downloads the pinned sources into `tools/.cache/` (git-ignored), rebuilds `words-en.txt`, `words-pt.txt` and `words-es.txt`, and writes `tools/.cache/scored-<lang>.tsv` (every candidate word with its commonness score, accented spellings, base word and its score, knownness estimate, and the evidence the estimate came from) and `tools/.cache/fits.json` (the fitted curves). Run all three languages together, or Spanish before Portuguese: Portuguese is calibrated on Spanish. `tools/word_report.py` turns those files into the validation report. All settings live in `tools/word_config.json`.
 
 After changing the lists, bump `VERSION` in `sw.js` so installed copies download them again.
 
@@ -22,6 +22,10 @@ After changing the lists, bump `VERSION` in `sw.js` so installed copies download
 | Portuguese (Brazil) | VERO Hunspell dictionary `pt_BR` (github.com/LibreOffice/dictionaries) | commit 79195b0 | LGPLv3 / MPL |
 | Spanish | RLA-ES Hunspell dictionaries `es_*`, all 23 regional variants (same repo) | commit 79195b0 | GPLv3 / LGPLv3 / MPL 1.1 |
 | Commonness scores | wordfreq, `large` lists (Wikipedia, subtitles, news, books, web, social media) | 3.1.1 | Code Apache 2.0, data CC BY-SA 4.0 |
+| English knownness | Brysbaert, Mandera, McCormick & Keuleers (2019), *Word prevalence norms for 62,000 English lemmas*, Behavior Research Methods 51. Data: osf.io/g4xrt (`English_Word_Prevalences.xlsx`, column `Pknown`) | as downloaded 2026-11-28 | CC BY-NC-SA 4.0 |
+| Spanish knownness | Aguasvivas et al. (2018), *SPALEX: A Spanish Lexical Decision Database From a Massive Online Data Collection*, Frontiers in Psychology 9. Data: figshare.com/projects/SPALEX/29722 (`word_info.csv`, column `percent_total`) | file 11826623 | CC BY 4.0 |
+
+The study files are downloaded at build time and never committed; only the filtered word lists are. The English study's license is non-commercial, which this game is.
 
 Expansion and stemming use Hunspell 1.7.6 (`unmunch`, `hunspell -s`).
 
@@ -46,33 +50,44 @@ Applied to every language:
 
 Sizes after this step: English 170,369, Portuguese 1,861,141, Spanish 901,405.
 
-## Step 3: remove obscure words
-
-Leo, 2026-11-28: obscure words out, and rejected as non-words if traced (not accepted as a bonus).
+## Step 3: score commonness and find base words
 
 Each word gets a **commonness score**: wordfreq's Zipf scale, log10 of uses per billion words of text. 3 ≈ once per million words, 2 ≈ once per 10 million, 1 ≈ once per 100 million, 0 = never seen. A folded word's score combines all its accented spellings (*esta* + *está*). Only real dictionary spellings are looked up, not the folded form, because unaccented text is sloppy (*coracao* has a score of its own).
 
-A word is kept if it passes either rule:
-
-**Rule 1, own score:** its score is at or above the **word cutoff**.
-
-**Rule 2, standard form of a common base word:** its base word (from Hunspell's stemmer) scores at or above the **base cutoff**, *and* the word is one of that base word's standard forms. wordfreq only scores about 270,000–340,000 words per language, so many ordinary conjugations of common verbs (*captavam*, *batizem*, *assumiremos*) have no score of their own. Without this rule they'd be rejected even though *captar* is a common verb.
-
-"Standard forms" are generated from explicit tables in `build_words.py`, so derivations that the stemmer also links to the base (*arranjadonas* → *arranjar*) don't get through:
+Each word also gets a **base word** when it is a *standard form* of another word in the list (*captavam* → *captar*, *oboes* → *oboe*). Hunspell's stemmer proposes the base; the word must then appear in tables of standard forms in `build_words.py`, so derivations the stemmer also links (*arranjadonas* → *arranjar*) don't count:
 
 - **Portuguese verbs:** infinitive; present, preterite, imperfect, future and conditional; present, imperfect and future subjunctive; personal infinitive; gerund; participle (4 forms). Persons eu, tu, ele, nós, eles. **Not included:** *vós* forms (*falásseis*), the simple pluperfect (*faláramos*), attached pronouns.
 - **Spanish verbs:** the same tenses, both imperfect subjunctives (*-ra* and *-se*). Persons yo, tú, él, nosotros, ellos. **Not included:** *vosotros* forms, *vos* forms (*embaulás*), attached pronouns (*convidádnoslo*).
-- **Spelling changes** are applied from the accented infinitive: c→qu and g→gu before e (*fique*, *pegue*), g→j before a/o (*protejo*), gu→g (*distingo*), and in Spanish z→c before e and consonant+c→z before a/o (*venzo*). Irregular stems (*durmo*, *sigo*) aren't generated; those forms are common enough to pass Rule 1.
+- **Spelling changes** are applied from the accented infinitive: c→qu and g→gu before e (*fique*, *pegue*), g→j before a/o (*protejo*), gu→g (*distingo*), and in Spanish z→c before e and consonant+c→z before a/o (*venzo*). Irregular stems (*durmo*, *sigo*) aren't generated; those forms are common enough to pass on their own.
 - **Nouns and adjectives (Portuguese, Spanish):** plural and feminine (-s, -es, o→a, -l→-is, -m→-ns, -ão→-ões/-ães/-ãos, -z→-ces, -or→-ora).
 - **English:** base found by stripping -s, -es, -ies→y, -ed, -ied→y, -ing (with silent e and doubled consonants restored).
 
-The generated tables can contain forms that don't exist (*sego* for *seguir*). That's harmless: a word is only rescued if it's already in the dictionary *and* the stemmer links it to that base.
+The tables can contain forms that don't exist (*sego* for *seguir*). That's harmless: a form only counts if it's already in the dictionary *and* the stemmer links it to that base. The base must itself be a word in the list (3+ letters).
 
-Cutoffs per language are in `tools/word_config.json` under `cutoffs.<lang>.word` and `.base`.
+## Step 4: remove obscure words
+
+Leo, 2026-11-28: obscure words out, rejected as non-words if traced (not accepted as a bonus); cut short words harder than long ones; settings may differ by language; choose them from evidence.
+
+**The rule.** Each word gets an estimate of the **share of native speakers who know it**. A word is kept if the estimate is at or above the language's `known_threshold` in `tools/word_config.json` (currently 70% for all three).
+
+**Where the estimate comes from**, in order (the `source` column of the scored file):
+
+1. `study`: the word was tested in a vocabulary study, and the estimate is the measured share. English: 61,858 words, each shown to several hundred people who said whether they knew it. Spanish: 45,389 words tested on about 170,000 native speakers (Spain and Latin America combined).
+2. Otherwise the higher of:
+   - `base-study` / `base-score`: the estimate for its base word (measured if the base was in the study, predicted if not). Checked against the studies: when a base word is known by ≥ 75% of people, 92–100% of its tested forms are known by ≥ 50%, and the median difference between form and base is 0.
+   - `score`: a prediction from the word's own commonness score and length (see below). Words with a score of 0 are predicted 0.
+
+**The prediction curves.** For each language and each length group (3, 4, 5, 6, 7–8, 9+ letters), a logistic curve `known = 1 / (1 + exp(-(a + b × score)))` is fitted to the study's words of that length. Length matters a lot: at the same commonness score, short words are much less known than long ones (English, score 2.0–2.5: 3–4 letters average 53% known, 5–6 letters 70%, 7+ letters 83%). Short letter strings double as abbreviations, names and foreign words, which inflates their scores. So the score a word needs to reach the threshold falls with length; the current values are printed by the build and tabled in the report (about 2.9 for 3-letter English words down to 1.3 for 9+; 3.8 down to 1.3 in Spanish).
+
+**Portuguese has no vocabulary study.** Its curves are fitted on the Spanish study instead, using only words spelled identically in both languages whose commonness scores are within 1.0 of each other (11,663 words), each paired with its *Portuguese* score. Justification: across the 13,529 same-spelling words scored in both languages, Portuguese scores run a median 0.10 below Spanish with correlation 0.75, so the two scales are close. Consequences: Portuguese words are never judged by direct measurement, only by prediction, so the Portuguese list is noisier than the other two (names and foreign words with high scores get through: *otis*, *apex*, *vigo*), and the 3-letter curve rests on only 114 words.
+
+**Why 70%.** On 400 simulated 4×4 boards per language, score-only cutoffs were tested at seven strictness levels against the study data. The total number of mistakes per board (words known by < 50% kept, plus words known by ≥ 80% rejected) was lowest at 67% in all three languages and nearly flat from 60% to 75% (English 5.2 per board at 67% vs 5.4 at 60% and 75%; Portuguese 4.5 vs 4.6 and 5.2; Spanish 8.0 vs 8.7 and 8.2). 70% sits in that range. The same analysis showed why measured knownness beats score cutoffs where it exists: even the best score-only cutoff for Spanish wrongly rejected about 4–6 well-known words per board.
+
+**Effect on a typical 4×4 board** (400 boards, unfiltered → kept): English 115 → 75 words, Portuguese 332 → 114, Spanish 200 → 102. For English and Spanish, about 85% of the kept words are judged from study measurements rather than prediction.
 
 ## Validating a change
 
-`docs/word-filter-report.md` shows, per language: totals kept and removed, the split at each commonness level, what other word cutoffs would keep (with words per generated board), and seeded random samples of removed words at each level and of rescued forms. The samples use fixed seeds, so re-running the report after a change shows comparable words.
+`docs/word-filter-report.md` shows, per language: totals kept and removed, how each word was judged, the score cutoffs the curves imply, the split by word length, words per generated board at this and other thresholds, and seeded random samples of removed words (by length and estimate) and of kept words closest to the line. The samples use fixed seeds, so re-running the report after a change shows comparable words.
 
 The generator needs enough words per board: it retries up to 40 boards to reach 45 words on 4×4 and 120 on 5×5. The report's board columns show whether a cutoff starves it.
 
@@ -80,4 +95,5 @@ The generator needs enough words per board: it retries up to 40 boards to reach 
 
 - **2026-11-28** English only, ENABLE list.
 - **2026-11-28** Added Brazilian Portuguese (VERO) and Spanish (RLA-ES, all regional variants). Accents and ç folded; ñ folded to n. Portuguese prefix rules and cut-short pronoun stems removed.
-- **2026-11-28** Obscure words to be removed and rejected as non-words. Method: wordfreq score (Rule 1) plus standard forms of common base words (Rule 2). Trial cutoffs word ≥ 2.5, base ≥ 3.0 for all languages, **pending Leo's review of docs/word-filter-report.md**. Not yet live.
+- **2026-11-28** Obscure words to be removed and rejected as non-words. First trial: one commonness cutoff (word ≥ 2.5, or standard form of a base ≥ 3.0). Rejected after review: it removed normal words (*alternou*, *libélulas*, *oboes*, *murmuraban*) because scores alone are a noisy guide, worst for short words.
+- **2026-11-28** Leo asked for a harder cut on short words, varying by language, chosen from evidence. Replaced the cutoff with the knownness estimate in Step 4 (vocabulary studies for English and Spanish, length-specific curves for the rest, Portuguese calibrated on Spanish). Threshold 70% for all three. **Pending Leo's review of docs/word-filter-report.md; not yet live** (on branch `word-filter`).

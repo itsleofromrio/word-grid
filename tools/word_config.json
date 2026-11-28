@@ -27,20 +27,13 @@
       "UY",
       "VE"
     ],
-    "wordfreq": "3.1.1 (wordlist 'large')"
+    "wordfreq": "3.1.1 (wordlist 'large')",
+    "prevalence_en": "https://osf.io/download/nbu9e/",
+    "prevalence_es": "https://ndownloader.figshare.com/files/11826623"
   },
-  "cutoffs": {
-    "en": {
-      "word": 2.5,
-      "base": 3.0
-    },
-    "pt": {
-      "word": 2.5,
-      "base": 3.0
-    },
-    "es": {
-      "word": 2.5,
-      "base": 3.0
-    }
+  "known_threshold": {
+    "en": 0.7,
+    "pt": 0.7,
+    "es": 0.7
   }
 }
