@@ -1,0 +1,46 @@
+{
+  "sources": {
+    "libreoffice_commit": "79195b017e6d70151337856c59e7d13d311d6630",
+    "enable_commit": "233d25a56b9ac8bef906916ccf091a976995cce0",
+    "es_variants": [
+      "AR",
+      "BO",
+      "CL",
+      "CO",
+      "CR",
+      "CU",
+      "DO",
+      "EC",
+      "ES",
+      "GQ",
+      "GT",
+      "HN",
+      "MX",
+      "NI",
+      "PA",
+      "PE",
+      "PH",
+      "PR",
+      "PY",
+      "SV",
+      "US",
+      "UY",
+      "VE"
+    ],
+    "wordfreq": "3.1.1 (wordlist 'large')"
+  },
+  "cutoffs": {
+    "en": {
+      "word": 2.5,
+      "base": 3.0
+    },
+    "pt": {
+      "word": 2.5,
+      "base": 3.0
+    },
+    "es": {
+      "word": 2.5,
+      "base": 3.0
+    }
+  }
+}
