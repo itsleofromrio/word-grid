@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Word Grid">
+<meta name="theme-color" content="#14161c">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Word Grid</title>
+</head>
+<body>
+<div id="app">
+
+  <!-- Home -->
+  <section id="home" class="screen active">
+    <h1>Word<span>Grid</span></h1>
+    <p class="tagline">Trace words through adjacent letters.</p>
+    <div class="settings">
+      <label>Board
+        <select id="opt-size">
+          <option value="4">4 × 4</option>
+          <option value="5">5 × 5</option>
+        </select>
+      </label>
+      <label>Timer
+        <select id="opt-time">
+          <option value="120">2 min</option>
+          <option value="180" selected>3 min</option>
+          <option value="300">5 min</option>
+          <option value="0">Untimed</option>
+        </select>
+      </label>
+      <label>Min word
+        <select id="opt-min">
+          <option value="3">3 letters</option>
+          <option value="4">4 letters</option>
+        </select>
+      </label>
+    </div>
+    <button id="btn-play" class="primary" disabled>Loading dictionary…</button>
+    <div id="stats" class="stats"></div>
+    <details class="rules">
+      <summary>How to play</summary>
+      <p>Drag your finger across touching letters (including diagonals) to spell a word, then lift to submit. Each tile can be used once per word. "Qu" counts as two letters.</p>
+      <p>Scoring: 3–4 letters = 1, 5 = 2, 6 = 3, 7 = 5, 8+ = 11.</p>
+    </details>
+  </section>
+
+  <!-- Game -->
+  <section id="game" class="screen">
+    <header class="hud">
+      <button id="btn-quit" class="ghost">✕</button>
+      <div class="hud-item"><span id="timer">3:00</span></div>
+      <div class="hud-item">Score <b id="score">0</b></div>
+      <div class="hud-item"><b id="count">0</b>/<span id="total">0</span></div>
+    </header>
+    <div id="current" class="current">&nbsp;</div>
+    <div id="board-wrap">
+      <div id="board"></div>
+      <svg id="trail"></svg>
+    </div>
+    <div class="game-actions">
+      <button id="btn-rotate" class="ghost">⟳ Rotate</button>
+      <button id="btn-end" class="ghost">End round</button>
+    </div>
+    <div id="found" class="found"></div>
+  </section>
+
+  <!-- Results -->
+  <section id="results" class="screen">
+    <h2>Round over</h2>
+    <div class="summary" id="summary"></div>
+    <div class="tabs">
+      <button class="tab active" data-tab="mine">Your words</button>
+      <button class="tab" data-tab="missed">Missed</button>
+    </div>
+    <div id="result-list" class="result-list"></div>
+    <div class="result-actions">
+      <button id="btn-home" class="ghost">Home</button>
+      <button id="btn-again" class="primary">Play again</button>
+    </div>
+  </section>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>
