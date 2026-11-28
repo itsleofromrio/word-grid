@@ -1,61 +1,116 @@
 'use strict';
 
+// ---------- Languages ----------
+// Word lists are plain a–z (accents, ç and ñ folded to plain letters), one word per
+// line, sorted bytewise. A Q tile always reads "Qu", so lists drop q-without-u words.
+const LANGS = {
+  en: {
+    name: 'English', flag: 'EN', file: 'words-en.txt',
+    define: w => `https://www.merriam-webster.com/dictionary/${w}`,
+    weights: {
+      E: 12, A: 9, I: 8, O: 8, N: 6, R: 6, T: 6, S: 5, L: 4, U: 4, D: 4,
+      G: 3, C: 3, M: 2, P: 2, B: 2, H: 2, F: 2, Y: 2, W: 2, V: 1.5, K: 1,
+      J: 0.5, X: 0.5, Q: 0.5, Z: 0.5,
+    },
+  },
+  pt: {
+    name: 'Português', flag: 'PT', file: 'words-pt.txt',
+    define: w => `https://www.dicio.com.br/${w}/`,
+    weights: {
+      E: 13, A: 13, O: 10.5, S: 7.5, R: 7, I: 7, N: 5, T: 5, M: 4.5, C: 4.5,
+      D: 4, U: 3.5, L: 3.5, P: 2.8, V: 1.8, G: 1.4, H: 1.3, B: 1.3, F: 1.2,
+      Q: 0.7, Z: 0.5, J: 0.4, X: 0.4,
+    },
+  },
+  es: {
+    name: 'Español', flag: 'ES', file: 'words-es.txt',
+    define: w => `https://dle.rae.es/${w}`,
+    weights: {
+      E: 13, A: 12.5, O: 9.5, S: 7.5, R: 7, I: 7, N: 6.5, T: 5, L: 4.7, C: 4.5,
+      D: 4.2, U: 3.5, M: 3.2, P: 2.7, B: 1.5, G: 1.3, V: 1.1, H: 1, Y: 0.8,
+      F: 0.8, Q: 0.7, J: 0.6, Z: 0.6, X: 0.2,
+    },
+  },
+};
+const LANG_ORDER = ['en', 'pt', 'es'];
+
 // ---------- Dictionary ----------
-let trie = null;      // { c: {letter: node}, w: true }
-let dictReady = false;
-
-function buildTrie(text) {
-  const root = { c: {} };
-  for (const word of text.split('\n')) {
-    if (!word) continue;
-    let n = root;
-    for (let i = 0; i < word.length; i++) {
-      const ch = word[i];
-      n = n.c[ch] || (n.c[ch] = { c: {} });
+// A whole word list kept as raw bytes plus line offsets: compact enough for
+// millions of words on a phone. Lookups binary-search a range of words that
+// share the current prefix, narrowing it one letter at a time.
+class Dict {
+  constructor(buf) {
+    let bytes = new Uint8Array(buf);
+    if (bytes.length && bytes[bytes.length - 1] !== 10) {
+      const b = new Uint8Array(bytes.length + 1); b.set(bytes); b[bytes.length] = 10; bytes = b;
     }
-    n.w = true;
+    let n = 0;
+    for (let i = 0; i < bytes.length; i++) if (bytes[i] === 10) n++;
+    const off = new Uint32Array(n + 1);
+    let k = 1;
+    for (let i = 0; i < bytes.length; i++) if (bytes[i] === 10) off[k++] = i + 1;
+    this.bytes = bytes; this.off = off; this.size = n;
   }
-  return root;
+  len(i) { return this.off[i + 1] - this.off[i] - 1; }
+  // Char code at position k of word i, or -1 if the word is shorter.
+  at(i, k) { return k < this.len(i) ? this.bytes[this.off[i] + k] : -1; }
+  // Words in [lo, hi) all share a k-letter prefix and are sorted, so the ones
+  // whose next letter is c form one contiguous block.
+  narrow(lo, hi, k, c) {
+    let a = lo, b = hi;
+    while (a < b) { const m = (a + b) >> 1; if (this.at(m, k) < c) a = m + 1; else b = m; }
+    const start = a; b = hi;
+    while (a < b) { const m = (a + b) >> 1; if (this.at(m, k) <= c) a = m + 1; else b = m; }
+    return [start, a];
+  }
+  has(word) {
+    let lo = 0, hi = this.size;
+    for (let k = 0; k < word.length && lo < hi; k++) [lo, hi] = this.narrow(lo, hi, k, word.charCodeAt(k));
+    return lo < hi && this.len(lo) === word.length;
+  }
 }
 
-function isWord(w) {
-  let n = trie;
-  for (const ch of w) { n = n.c[ch]; if (!n) return false; }
-  return !!n.w;
-}
+const dicts = {};    // lang -> Dict
+const loading = {};  // lang -> Promise<Dict>
 
-fetch('words.txt').then(r => r.text()).then(t => {
-  trie = buildTrie(t);
-  dictReady = true;
-  const b = $('#btn-play');
-  b.disabled = false; b.textContent = 'Play';
-});
+function loadLang(l) {
+  if (!loading[l]) {
+    loading[l] = fetch(LANGS[l].file)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(buf => (dicts[l] = new Dict(buf)))
+      .catch(e => { delete loading[l]; throw e; });
+  }
+  return loading[l];
+}
 
 // ---------- Board generation ----------
-// Letter weights tuned for English word density. "Q" always renders as "Qu".
-const WEIGHTS = {
-  E: 12, A: 9, I: 8, O: 8, N: 6, R: 6, T: 6, S: 5, L: 4, U: 4, D: 4,
-  G: 3, C: 3, M: 2, P: 2, B: 2, H: 2, F: 2, Y: 2, W: 2, V: 1.5, K: 1,
-  J: 0.5, X: 0.5, Q: 0.5, Z: 0.5,
-};
 const VOWELS = new Set(['A', 'E', 'I', 'O', 'U']);
-const RARE = new Set(['J', 'X', 'Q', 'Z', 'K', 'V']);
-const BAG = Object.entries(WEIGHTS);
-const BAG_TOTAL = BAG.reduce((s, [, w]) => s + w, 0);
+const RARE = new Set(['J', 'X', 'Q', 'Z', 'K', 'V', 'W', 'Y']);
 
-function drawLetter() {
-  let r = Math.random() * BAG_TOTAL;
-  for (const [l, w] of BAG) { r -= w; if (r <= 0) return l; }
+// Mixed-language boards average each language's letter mix.
+function letterBag(langs) {
+  const mix = {};
+  for (const l of langs) {
+    const w = LANGS[l].weights, tot = Object.values(w).reduce((a, b) => a + b, 0);
+    for (const [ch, v] of Object.entries(w)) mix[ch] = (mix[ch] || 0) + v / tot / langs.length;
+  }
+  const bag = Object.entries(mix);
+  return { bag, total: bag.reduce((s, [, v]) => s + v, 0) };
+}
+
+function drawLetter({ bag, total }) {
+  let r = Math.random() * total;
+  for (const [l, w] of bag) { r -= w; if (r <= 0) return l; }
   return 'E';
 }
 
-function randomGrid(size) {
+function randomGrid(size, bag) {
   const n = size * size;
   for (;;) {
     const cells = [], counts = {};
     let vowels = 0, rare = 0, ok = true;
     for (let i = 0; i < n; i++) {
-      const l = drawLetter();
+      const l = drawLetter(bag);
       counts[l] = (counts[l] || 0) + 1;
       if (VOWELS.has(l)) vowels++;
       if (RARE.has(l)) rare++;
@@ -64,7 +119,7 @@ function randomGrid(size) {
     for (const [l, c] of Object.entries(counts)) {
       if (c > (RARE.has(l) ? 1 : size === 4 ? 3 : 4)) ok = false;
     }
-    if (vowels < n * 0.28 || vowels > n * 0.5) ok = false;
+    if (vowels < n * 0.28 || vowels > n * 0.55) ok = false;
     if (rare > (size === 4 ? 2 : 3)) ok = false;
     if (ok) return cells;
   }
@@ -83,29 +138,44 @@ function neighbors(i, size) {
   return out;
 }
 
-function solve(cells, size, minLen) {
-  const found = new Set();
+// Every traceable word, as word -> array of languages it's valid in.
+// Exhaustive: it only abandons a path once no word in any chosen language
+// starts with those letters.
+function solve(cells, size, minLen, langs) {
+  const ds = langs.map(l => dicts[l]);
+  const found = new Map();
   const used = new Array(cells.length).fill(false);
   const nb = cells.map((_, i) => neighbors(i, size));
-  function dfs(i, node, word) {
+  function dfs(i, ranges, word) {
     const s = tileStr(cells[i]);
-    for (const ch of s) { node = node.c[ch]; if (!node) return; }
+    let next = ranges;
+    for (const ch of s) {
+      const k = word.length + (ch === s[0] ? 0 : 1);
+      const code = ch.charCodeAt(0);
+      next = next.map((r, j) => (r && r[0] < r[1] ? ds[j].narrow(r[0], r[1], k, code) : null));
+    }
+    if (!next.some(r => r && r[0] < r[1])) return;
     word += s;
-    if (node.w && word.length >= minLen) found.add(word);
+    if (word.length >= minLen) {
+      const ok = langs.filter((_, j) => next[j] && next[j][0] < next[j][1] && ds[j].len(next[j][0]) === word.length);
+      if (ok.length) found.set(word, ok);
+    }
     used[i] = true;
-    for (const j of nb[i]) if (!used[j]) dfs(j, node, word);
+    for (const j of nb[i]) if (!used[j]) dfs(j, next, word);
     used[i] = false;
   }
-  for (let i = 0; i < cells.length; i++) dfs(i, trie, '');
+  const start = ds.map(d => [0, d.size]);
+  for (let i = 0; i < cells.length; i++) dfs(i, start, '');
   return found;
 }
 
-function generateBoard(size, minLen) {
+function generateBoard(size, minLen, langs) {
   const minWords = size === 4 ? 45 : 120;
+  const bag = letterBag(langs);
   let best = null;
   for (let tries = 0; tries < 40; tries++) {
-    const cells = randomGrid(size);
-    const words = solve(cells, size, minLen);
+    const cells = randomGrid(size, bag);
+    const words = solve(cells, size, minLen, langs);
     if (!best || words.size > best.words.size) best = { cells, words };
     if (words.size >= minWords) break;
   }
@@ -127,8 +197,10 @@ const STORE = 'wordgrid.v1';
 function loadData() {
   try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
 }
-function saveData(d) { localStorage.setItem(STORE, JSON.stringify(d)); }
-const data = Object.assign({ settings: { size: 4, time: 180, min: 3 }, games: [] }, loadData());
+function saveData(d) { try { localStorage.setItem(STORE, JSON.stringify(d)); } catch {} }
+const data = Object.assign({ games: [] }, loadData());
+data.settings = Object.assign({ size: 4, time: 180, min: 3, langs: ['en'] }, data.settings);
+const langKey = ls => (ls && ls.length ? ls : ['en']).join('+');
 
 // ---------- UI helpers ----------
 const $ = s => document.querySelector(s);
@@ -140,15 +212,17 @@ function fmtTime(sec) {
   sec = Math.max(0, Math.ceil(sec));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
+const tags = ls => (G && G.langs.length > 1 ? ls.map(l => `<i class="tag">${LANGS[l].flag}</i>`).join('') : '');
 
 // ---------- Game state ----------
 let G = null; // current game
 
 function startGame() {
   const s = data.settings;
-  const { cells, words } = generateBoard(s.size, s.min);
+  const langs = LANG_ORDER.filter(l => s.langs.includes(l));
+  const { cells, words } = generateBoard(s.size, s.min, langs);
   G = {
-    size: s.size, min: s.min, time: s.time,
+    size: s.size, min: s.min, time: s.time, langs,
     cells, all: words, found: [], score: 0,
     remaining: s.time, lastTick: performance.now(), over: false,
   };
@@ -259,7 +333,9 @@ function submit() {
   if (w.length < 2) return setCurrent('', '');
   if (w.length < G.min) return setCurrent(w, 'bad');
   if (G.found.includes(w)) return setCurrent(w, 'dup');
-  if (!isWord(w)) return setCurrent(w, 'bad');
+  // Every traceable word is already in G.all, so membership there is the check.
+  const ls = G.all.get(w);
+  if (!ls) return setCurrent(w, 'bad');
   G.found.push(w);
   const p = points(w);
   G.score += p;
@@ -268,7 +344,7 @@ function submit() {
   $('#count').textContent = G.found.length;
   const chip = document.createElement('span');
   chip.className = 'chip new';
-  chip.textContent = w;
+  chip.innerHTML = w + tags(ls);
   $('#found').prepend(chip);
 }
 
@@ -295,13 +371,15 @@ function endGame() {
   if (!G || G.over) return;
   G.over = true;
   dragging = false; path = [];
-  const all = [...G.all].sort((a, b) => b.length - a.length || a.localeCompare(b));
+  const all = [...G.all.keys()].sort((a, b) => b.length - a.length || a.localeCompare(b));
   const maxScore = all.reduce((s, w) => s + points(w), 0);
   const pct = all.length ? Math.round((G.found.length / all.length) * 100) : 0;
 
-  const prevBest = Math.max(0, ...data.games.filter(g => g.size === G.size && g.time === G.time).map(g => g.score));
+  const key = langKey(G.langs);
+  const prevBest = Math.max(0, ...data.games
+    .filter(g => g.size === G.size && g.time === G.time && langKey(g.langs) === key).map(g => g.score));
   data.games.push({
-    date: Date.now(), size: G.size, time: G.time, min: G.min,
+    date: Date.now(), size: G.size, time: G.time, min: G.min, langs: G.langs,
     score: G.score, found: G.found.length, total: all.length, maxScore,
     longest: G.found.reduce((a, w) => (w.length > a.length ? w : a), ''),
   });
@@ -312,33 +390,48 @@ function endGame() {
     <div><b>${G.found.length}</b><small>of ${all.length} words</small></div>
     <div><b>${pct}%</b><small>found</small></div>`;
   G.allSorted = all;
+
+  const filter = $('#res-lang');
+  filter.hidden = G.langs.length < 2;
+  filter.innerHTML = '<option value="">All languages</option>' +
+    G.langs.map(l => `<option value="${l}">${LANGS[l].name}</option>`).join('');
   showTab('mine');
   show('results');
 }
 
+let curTab = 'mine';
 function showTab(tab) {
+  curTab = tab;
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
   const mine = new Set(G.found);
-  const list = tab === 'mine'
+  const lf = $('#res-lang').value;
+  let list = tab === 'mine'
     ? [...G.found].sort((a, b) => b.length - a.length || a.localeCompare(b))
     : G.allSorted.filter(w => !mine.has(w));
+  if (lf) list = list.filter(w => G.all.get(w).includes(lf));
   $('#result-list').innerHTML = list.length
-    ? list.map(w => `<div class="row"><a href="https://www.merriam-webster.com/dictionary/${w}" target="_blank" rel="noopener">${w}</a><small>+${points(w)}</small></div>`).join('')
+    ? list.map(w => {
+        const ls = G.all.get(w);
+        const href = LANGS[lf || ls[0]].define(w);
+        return `<div class="row"><a href="${href}" target="_blank" rel="noopener">${w}${tags(ls)}</a><small>+${points(w)}</small></div>`;
+      }).join('')
     : `<div class="row"><small>${tab === 'mine' ? 'No words found' : 'You found everything!'}</small></div>`;
 }
+$('#res-lang').addEventListener('change', () => showTab(curTab));
 
 // ---------- Home / stats ----------
 function renderStats() {
   const gs = data.games;
   if (!gs.length) { $('#stats').innerHTML = ''; return; }
   const s = data.settings;
-  const same = gs.filter(g => g.size === s.size && g.time === s.time);
+  const key = langKey(s.langs);
+  const same = gs.filter(g => g.size === s.size && g.time === s.time && langKey(g.langs) === key);
   const best = same.length ? Math.max(...same.map(g => g.score)) : 0;
   const recent = gs.slice(-10);
   const avgPct = Math.round(recent.reduce((a, g) => a + (g.total ? g.found / g.total : 0), 0) / recent.length * 100);
   $('#stats').innerHTML = `
     <div><b>${gs.length}</b><small>games</small></div>
-    <div><b>${best}</b><small>best (${s.size}×${s.size})</small></div>
+    <div><b>${best}</b><small>best (${s.size}×${s.size}, ${s.langs.map(l => LANGS[l].flag).join('+')})</small></div>
     <div><b>${avgPct}%</b><small>avg found (last 10)</small></div>`;
 }
 
@@ -351,7 +444,42 @@ bindSetting('#opt-size', 'size');
 bindSetting('#opt-time', 'time');
 bindSetting('#opt-min', 'min');
 
-$('#btn-play').addEventListener('click', () => dictReady && startGame());
+// Language toggles: at least one must stay on.
+const langBox = $('#opt-langs');
+langBox.innerHTML = LANG_ORDER.map(l =>
+  `<button type="button" class="lang" data-l="${l}">${LANGS[l].flag}</button>`).join('');
+function renderLangs() {
+  $$('#opt-langs .lang').forEach(b => b.classList.toggle('on', data.settings.langs.includes(b.dataset.l)));
+}
+langBox.addEventListener('click', e => {
+  const b = e.target.closest('.lang'); if (!b) return;
+  const l = b.dataset.l, ls = data.settings.langs;
+  if (ls.includes(l)) { if (ls.length > 1) ls.splice(ls.indexOf(l), 1); }
+  else ls.push(l);
+  saveData(data); renderLangs(); renderStats(); prepare();
+});
+renderLangs();
+
+// Load the chosen dictionaries; Play is enabled once they're all in.
+let prepToken = 0;
+function prepare() {
+  const token = ++prepToken;
+  const langs = data.settings.langs;
+  const btn = $('#btn-play');
+  const missing = langs.filter(l => !dicts[l]);
+  if (!missing.length) { btn.disabled = false; btn.textContent = 'Play'; return Promise.resolve(); }
+  btn.disabled = true;
+  btn.textContent = `Loading ${missing.map(l => LANGS[l].name).join(' + ')}…`;
+  return Promise.all(langs.map(loadLang)).then(() => {
+    if (token === prepToken) { btn.disabled = false; btn.textContent = 'Play'; }
+  }, () => {
+    if (token === prepToken) { btn.disabled = false; btn.textContent = 'Retry loading'; }
+  });
+}
+
+$('#btn-play').addEventListener('click', () => {
+  if (data.settings.langs.every(l => dicts[l])) startGame(); else prepare();
+});
 $('#btn-again').addEventListener('click', startGame);
 $('#btn-home').addEventListener('click', () => { renderStats(); show('home'); });
 $('#btn-end').addEventListener('click', endGame);
@@ -359,5 +487,6 @@ $('#btn-quit').addEventListener('click', () => { G.over = true; G = null; render
 $('#btn-rotate').addEventListener('click', rotateBoard);
 $$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
 renderStats();
+prepare();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

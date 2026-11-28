@@ -40,6 +40,13 @@ h1 { font-size: 3rem; margin: 0; text-align: center; letter-spacing: -1px; }
 h1 span { color: var(--accent); }
 .tagline { text-align: center; color: var(--muted); margin: -12px 0 0; }
 .settings { display: grid; gap: 10px; background: var(--panel); border-radius: 16px; padding: 14px; }
+.row-lang { display: flex; justify-content: space-between; align-items: center; }
+.langs { display: flex; gap: 6px; }
+.lang { padding: 8px 12px; border-radius: 10px; background: #2a2e3a; color: var(--muted); font-weight: 700; }
+.lang.on { background: var(--accent); color: #1a1a1a; }
+.tag { font-style: normal; font-size: .65em; font-weight: 700; color: var(--muted); margin-left: 4px; vertical-align: super; }
+#res-lang { margin-bottom: 8px; }
+#res-lang[hidden] { display: none; }
 .settings label { display: flex; justify-content: space-between; align-items: center; }
 select {
   font: inherit; color: var(--text); background: #2a2e3a; border: 0;

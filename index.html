@@ -21,6 +21,7 @@
     <h1>Word<span>Grid</span></h1>
     <p class="tagline">Trace words through adjacent letters.</p>
     <div class="settings">
+      <div class="row-lang">Languages <div id="opt-langs" class="langs"></div></div>
       <label>Board
         <select id="opt-size">
           <option value="4">4 × 4</option>
@@ -48,6 +49,7 @@
       <summary>How to play</summary>
       <p>Drag your finger across touching letters (including diagonals) to spell a word, then lift to submit. Each tile can be used once per word. "Qu" counts as two letters.</p>
       <p>Scoring: 3–4 letters = 1, 5 = 2, 6 = 3, 7 = 5, 8+ = 11.</p>
+      <p>Languages: pick one or mix several. In a mix, a word counts if it's valid in any chosen language. Accents and ç/ñ are ignored, so "coração" is traced as CORACAO.</p>
     </details>
   </section>
 
@@ -79,6 +81,7 @@
       <button class="tab active" data-tab="mine">Your words</button>
       <button class="tab" data-tab="missed">Missed</button>
     </div>
+    <select id="res-lang" hidden></select>
     <div id="result-list" class="result-list"></div>
     <div class="result-actions">
       <button id="btn-home" class="ghost">Home</button>
